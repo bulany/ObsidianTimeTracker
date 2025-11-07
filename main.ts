@@ -1,4 +1,9 @@
 import { App, Editor, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, Setting } from 'obsidian';
+import { unified } from 'unified'
+import remarkParse from 'remark-parse'
+import { visit } from 'unist-util-visit'
+import { set, parse, differenceInMinutes, format } from 'date-fns'
+
 
 // Remember to rename these classes and interfaces!
 
@@ -10,12 +15,114 @@ const DEFAULT_SETTINGS: MyPluginSettings = {
 	mySetting: 'default'
 }
 
+interface TimeEntry {
+	day: string
+	text: string
+	statedHours: number
+	actualHours: number
+	valid: boolean
+}
+
 export default class MyPlugin extends Plugin {
 	settings: MyPluginSettings;
+
+	parseMarkdown(markdownContent: string): TimeEntry[] {
+		const tree = unified().use(remarkParse).parse(markdownContent)
+		const entries: TimeEntry[] = []
+		let currentDay = "Unknown Day"
+
+		const dayRegex = /(\d{2}\s+\w+)/ 
+		const timeRegex = /(\d{1,2})h(\d{2})\s*->\s*(\d{1,2})h(\d{2})\s*\(([\d.]+)\s*hours?\)/
+		
+		visit(tree, 'heading', (neverNode) => {
+			const node = neverNode as any
+			const headingText = `${node.children[0]?.value}` || ''
+
+			if (node.depth === 1) {
+				const dayMatch = headingText.match(dayRegex)
+
+				if (dayMatch) {
+					currentDay = dayMatch[1]
+				} else {
+					entries.push({
+						day: currentDay,
+						text: `[INVALID DAY] ${headingText}`,
+						statedHours: 0,
+						actualHours: 0,
+						valid: false
+					})
+				}
+			} else if (node.depth === 2) {
+				const timeMatch = headingText.match(timeRegex)
+				if (timeMatch) {
+					// eslint-disable-next-line @typescript-eslint/no-unused-vars
+					const [_, startHour, startMin, endHour, endMin, statedHours] = timeMatch
+					const baseDate = new Date(2000, 0, 1)
+					const startDate = set(baseDate, {hours: parseInt(startHour), minutes: parseInt(startMin), seconds: 0})
+					const endDate = set(baseDate, {hours: parseInt(endHour), minutes: parseInt(endMin), seconds: 0})
+					const diffMinutes = differenceInMinutes(endDate, startDate)
+					const actualHours = parseFloat((diffMinutes/60).toFixed(2))
+					const statedHoursNum = parseFloat(statedHours)
+					const valid = actualHours === statedHoursNum
+					entries.push({
+						day: currentDay,
+						text: headingText,
+						statedHours: statedHoursNum,
+						actualHours,
+						valid
+					})
+				} else {
+					entries.push({
+						day: currentDay,
+						text: `[INVALID TIME] ${headingText}`,
+						statedHours: 0,
+						actualHours: 0,
+						valid: false
+					})
+				}
+			}
+
+		})
+		
+		return entries
+	}
+
+	logReport(report: TimeEntry[]){
+		console.log('--- Work hours report ---')
+		let totalHoursStated = 0
+		let totalHoursActual = 0
+		let errorCount = 0
+		
+		report.forEach(entry => {
+			const prevHours = totalHoursActual
+			totalHoursStated += entry.statedHours
+			totalHoursActual += entry.actualHours
+			if (entry.valid) {
+				console.log(`✅ ${entry.day} | ${entry.text}} | total: ${prevHours} + ${entry.actualHours} = ${totalHoursActual}`)
+			} else {
+				console.log(`❌ ${entry.day} | ${entry.text} | total: ${prevHours} + ${entry.actualHours} = ${totalHoursActual}`)
+				errorCount++
+			}
+		})
+
+		console.log('--- Summary ---')
+		console.log(`Total hours (stated): ${totalHoursStated}`)
+		console.log(`Total hours (actual): ${totalHoursActual}`)
+		console.log(`Found ${errorCount} errors`)
+	}
 
 	async onload() {
 		await this.loadSettings();
 
+		this.addCommand({
+			id: 'parse-work-hours',
+			name: 'Parse work hours for current file',
+			editorCallback: (editor: Editor, view: MarkdownView) => {
+				const fileContent = editor.getDoc().getValue()
+				const report = this.parseMarkdown(fileContent)
+				this.logReport(report)
+			}
+		})
 		// This creates an icon in the left ribbon.
 		const ribbonIconEl = this.addRibbonIcon('dice', 'Sample Plugin', (_evt: MouseEvent) => {
 			// Called when the user clicks the icon.
