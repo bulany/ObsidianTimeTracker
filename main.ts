@@ -1,18 +1,19 @@
-import { App, Editor, EditorPosition, EditorRange, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, Setting, TFile } from 'obsidian';
-import * as CodeMirror from 'codemirror'
-import { WorkMonth, parseWorkMonth } from 'workmonth'
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { App, Editor, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, TFile } from 'obsidian';
+import { LineErrorInfo, WorkMonth, parseWorkMonth } from 'workmonth'
 import { Invoice } from 'invoice'
 import { RangeSet } from '@codemirror/state'
-import { GutterMarker, gutter } from '@codemirror/view'
-
+import { EditorView, GutterMarker, gutter } from '@codemirror/view'
 
 class InvalidTimeMarker extends GutterMarker {
 
-	tooltip = 'init'
+	info: LineErrorInfo
+	plugin: MyPlugin
 
-	constructor(tooltip: string) {
+	constructor(info: LineErrorInfo, plugin: MyPlugin) {
 		super()
-		this.tooltip = tooltip
+		this.info = info
+		this.plugin = plugin
 	}
 
 	toDOM() {
@@ -20,7 +21,22 @@ class InvalidTimeMarker extends GutterMarker {
 		marker.innerHTML = '⚠️'
 		marker.style.cursor = 'pointer'
 		marker.style.color = 'red'
-		marker.title = this.tooltip
+		marker.title = this.info.tooltip ?? '?'
+		marker.addEventListener('click', () => {
+			const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView)
+			if (!view) return
+			if (!view.editor) return
+			if (this.info.lineNum == null) return
+			if (this.info.insertText == null) return
+			const line = view.editor.getLine(this.info.lineNum)
+			const lineEnd = line.length
+			view.editor.replaceRange(
+				`${this.info.insertText}`, 
+				{line: this.info.lineNum, ch: lineEnd}
+			)
+			this.plugin.updateWorkMonth.runNow()
+		})
+	
 		return marker
 	}
 }
@@ -35,29 +51,104 @@ const DEFAULT_SETTINGS: MyPluginSettings = {
 	mySetting: 'default'
 }
 
+class TimedFn {
+	timeDelay = 1000
+
+	fn = () => {}
+
+	timeoutId: number | NodeJS.Timeout | null = null
+	intervalId: number | NodeJS.Timeout | null = null
+
+	clear = () => {
+		if (this.timeoutId != null) {
+			clearTimeout(this.timeoutId) 
+		}
+		this.timeoutId = null
+		if (this.intervalId != null) {
+			clearInterval(this.intervalId) 
+		}
+		this.intervalId = null
+	}
+
+	runLaterOnce = () => {
+		this.clear() 
+		this.timeoutId = setTimeout(this.fn, this.timeDelay)
+	}
+
+	runLaterRegularly = () => { 
+		this.clear()
+		this.intervalId = setInterval(this.fn, this.timeDelay)
+	}
+
+	runNow = () => {
+		this.fn()
+	}
+
+	runNowRegularly = () => {
+		this.runNow()
+		this.runLaterRegularly()
+	}
+
+	constructor(timeDelay: number, fn = () => {}) {
+		this.timeDelay = timeDelay
+		this.fn = fn
+	}
+}
+
 export default class MyPlugin extends Plugin {
 	settings: MyPluginSettings
 	workMonth = new WorkMonth()
 
-	updateWorkMonth(editor: Editor, view: MarkdownView) {
+	updateWorkMonth = new TimedFn(500, async () => {
+			const view = this.app.workspace.getActiveViewOfType(MarkdownView)
+			if (!view) return
+
+			const editor = view.editor
+			if (!editor) return
+
 			const fileBasename = view.file?.basename ?? 'unknown'
 			const fileContent = editor.getDoc().getValue()
 			this.workMonth = parseWorkMonth(fileBasename, fileContent)
+			
+			// force visual update of decorations and gutter
+			const cm = (editor as any).cm as EditorView | undefined
+			if (!cm) return
+			cm.dispatch({effects: []})
+
 			console.log('workmonth updated', this.workMonth)
-	}
+			console.log('filecontent', {text: fileContent})
+	})
 
 	async onload() {
 		await this.loadSettings()
+
+		this.registerEvent(
+			this.app.workspace.on('active-leaf-change', () => {
+				this.updateWorkMonth.runNow()
+			})
+		)
+
+		this.registerEvent(
+			this.app.workspace.on('editor-change', () => {
+				console.log('editor change')
+				this.updateWorkMonth.runLaterOnce()
+			})
+		)
+
+		this.updateWorkMonth.runNow()
 
 		const timeValidationGutter = gutter({
 			class: 'time-tracker-gutter',
 			markers: (view) => {
 				const markers: any[] = []
-
-				this.workMonth.invalidLines.forEach((tooltip, lineNum) => {
+				if (this.workMonth.errors.length > 0) {
+					return RangeSet.of(markers)
+				}
+				this.workMonth.invalidLines.forEach((info: LineErrorInfo) => {
+					if (info.lineNum == null) return
 					try {
-						const line = view.state.doc.line(lineNum)
-						markers.push(new InvalidTimeMarker(tooltip).range(line.from))
+						const line = view.state.doc.line(info.lineNum)
+						markers.push(new InvalidTimeMarker(info, this).range(line.from))
 					} catch (e) {
 						// line doesnt exist anymore
 					}
@@ -70,27 +161,10 @@ export default class MyPlugin extends Plugin {
 		this.registerEditorExtension(timeValidationGutter)
 
 		this.addCommand({
-			id: 'insert-day-summary',
-			name: 'Insert/update day summary',
-			editorCallback: (editor: Editor) => {
-				console.log('tbd')
-				///this.insertDaySummary(editor)
-			}
-		})
-
-		this.addCommand({
-			id: 'parse-work-hours',
-			name: 'Parse work hours for current file',
-			editorCallback: (editor: Editor, view: MarkdownView) => {
-				this.updateWorkMonth(editor, view)
-			}
-		})
-
-		this.addCommand({
 			id: 'generate-invoice-from-file',
 			name: 'Generate invoice from this file',
 			editorCallback: async (editor: Editor, view: MarkdownView) => {
-				this.updateWorkMonth(editor, view)
+				this.updateWorkMonth.runNow()
 				const templatePath = 'invoice_template.md' // TODO: get this from settings
 				const templateFile = this.app.vault.getAbstractFileByPath(templatePath)
 				if (!templateFile || !(templateFile instanceof TFile)) {
@@ -114,6 +188,7 @@ export default class MyPlugin extends Plugin {
 					})
 					new Notice(`Invoice not generated`)
 				}
+				this.updateWorkMonth.runNow()
 			}
 		})
 
@@ -127,7 +202,7 @@ export default class MyPlugin extends Plugin {
 	}
 
 	onunload() {
-
+		this.updateWorkMonth.clear()
 	}
 
 	async loadSettings() {

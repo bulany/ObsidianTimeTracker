@@ -4,6 +4,12 @@ import remarkParse from 'remark-parse'
 import { visit } from 'unist-util-visit'
 import { set, differenceInMinutes } from 'date-fns'
 
+export class LineErrorInfo {
+	tooltip: string | null = null
+	lineNum: number | null = null
+	insertText: string | null = null
+}
+
 export class WorkMonth {
 	heading = 'init'
 	match: RegExpMatchArray | null = null
@@ -13,11 +19,9 @@ export class WorkMonth {
 	statedHours = 0
 	actualHours = 0	
 	errors: string[] = []
-	dayEntryErrors: DayEntry[] = []
-	timeEntryErrors: TimeEntry[] = []
-	invalidLines: Map<number, string> = new Map()
+	invalidLines: LineErrorInfo[] = []
 	
-	static readonly REGEX = /(?<year>\d+)_(?<month>\d+)/g
+	static readonly REGEX = /^(?<year>\d+)_(?<month>\d+)/
 
 	constructor(filename = 'invalid') {
 		this.heading = filename
@@ -37,13 +41,29 @@ export class WorkMonth {
 	}
 
 	addDayEntry(dayEntry: DayEntry) {
-		this.dayEntries.push(dayEntry)
 		this.actualHours += dayEntry.actualHours
 		this.statedHours += dayEntry.statedHours
-		if (dayEntry.errors.length > 0) {
-			this.dayEntryErrors.push(dayEntry)
+		this.dayEntries.push(dayEntry)
+		if (!dayEntry.summary) {
+			const errorInfo = new LineErrorInfo()
+			errorInfo.tooltip = `no summary for day (${dayEntry.actualHours.toFixed(2)} hours)`
+			errorInfo.lineNum = dayEntry.startLine
+			const lines = [`Summary (${dayEntry.actualHours.toFixed(2)} hours):`]
+			dayEntry.timeEntries.forEach(timeEntry => {
+				timeEntry.bulletPoints.forEach(point => {
+					lines.push(` - ${point}`)
+				})
+			})
+			errorInfo.insertText = lines.join('\n')
+			this.invalidLines.push(errorInfo)
 		}
-		this.timeEntryErrors.push(...dayEntry.timeEntryErrors)
+		dayEntry.timeEntries.forEach(timeEntry => {
+			if (timeEntry.errors.length === 0) return
+			const errorInfo = new LineErrorInfo()
+			errorInfo.tooltip = timeEntry.errors.join('\n')
+			errorInfo.lineNum = timeEntry.startLine
+			this.invalidLines.push(errorInfo)
+		})
 	}
 
 }
@@ -57,7 +77,6 @@ export class DayEntry {
 	startLine = 0
 	endLine = 0
 	timeEntries: TimeEntry[] = []
-	timeEntryErrors: TimeEntry[] = []
 	bulletPoints: string[] = []
 	summary: DaySummary | null = null
 
@@ -74,14 +93,52 @@ export class DayEntry {
 	}
 
 	addTimeEntry(timeEntry: TimeEntry) {
-		this.timeEntries.push(timeEntry)
 		this.actualHours += timeEntry.actualHours
 		this.statedHours += timeEntry.statedHours
-		if (timeEntry.errors.length > 0) {
-			this.timeEntryErrors.push(timeEntry)
+		this.timeEntries.push(timeEntry)
+	}
+
+}
+
+
+export class DaySummary {
+	heading = 'init'
+	match: RegExpMatchArray | null = null
+	hoursMatch: RegExpMatchArray | null = null
+	statedHours = 0
+	actualHours = 0
+	valid = false
+	error: string | null = 'init'
+	startLine = 0
+	endLine = 0
+	bulletPoints: string[] = []
+
+	static readonly REGEX = /Summary\s*(?<summary>.*)/
+	static readonly HOURS_REGEX = /(?<statedHours>[\d.]+)\s*hours?/
+
+	constructor(node: any) {
+		this.heading = node.value
+		this.endLine = node.position?.end.line || -1
+		this.match = this.heading.match(DaySummary.REGEX)
+		this.valid = this.match != null
+		this.error = this.valid ? null : 'bad summary format'	
+		
+		if (this.match) {	
+			this.valid = true
+			this.error = null
+			this.hoursMatch = (this.match.groups?.summary ?? '').match(DaySummary.HOURS_REGEX)
+				if (this.hoursMatch) {
+					this.statedHours = parseFloat(this.hoursMatch.groups?.statedHours ?? '')
+				} else {
+					this.valid = false
+					this.error = 'bad summary hours format'
+				}
 		}
 	}
 
+	addList(node: any) {
+		this.bulletPoints = extractBulletPoints(node)
+	}
 }
 
 export class TimeEntry {
@@ -139,47 +196,7 @@ export class TimeEntry {
 		}
 		
 	}
-}
 
-
-export class DaySummary {
-	heading = 'init'
-	match: RegExpMatchArray | null = null
-	hoursMatch: RegExpMatchArray | null = null
-	statedHours = 0
-	actualHours = 0
-	valid = false
-	error: string | null = 'init'
-	startLine = 0
-	endLine = 0
-	bulletPoints: string[] = []
-
-	static readonly REGEX = /Summary\s*(?<summary>.*)/
-	static readonly HOURS_REGEX = /(?<statedHours>[\d.]+)\s*hours?/
-
-	constructor(node: any) {
-		this.heading = node.value
-		this.endLine = node.position?.end.line || -1
-		this.match = this.heading.match(DaySummary.REGEX)
-		this.valid = this.match != null
-		this.error = this.valid ? null : 'bad summary format'	
-		
-		if (this.match) {	
-			this.valid = true
-			this.error = null
-			this.hoursMatch = (this.match.groups?.summary ?? '').match(DaySummary.HOURS_REGEX)
-				if (this.hoursMatch) {
-					this.statedHours = parseFloat(this.hoursMatch.groups?.statedHours ?? '')
-				} else {
-					this.valid = false
-					this.error = 'bad summary hours format'
-				}
-		}
-	}
-
-	addList(node: any) {
-		this.bulletPoints = extractBulletPoints(node)
-	}
 }
 
 
@@ -204,6 +221,7 @@ export function parseWorkMonth(filename: string, markdownContent: string): WorkM
 	const tree = unified().use(remarkParse).parse(markdownContent)
 	const workMonth = new WorkMonth(filename)
 	let currentDay: DayEntry | null = null
+	let currentTime: TimeEntry | null = null
 
 	let prevNodeSummary = false
 
@@ -219,6 +237,7 @@ export function parseWorkMonth(filename: string, markdownContent: string): WorkM
 		} else if (node.depth === 2 && node.type === 'heading' && currentDay) {
 			const newTime = new TimeEntry(node)
 			currentDay.addTimeEntry(newTime)
+			currentTime = newTime
 		} else if (node.type === 'text') {
 			const newSummary = new DaySummary(node)
 			if (currentDay && !currentDay.summary && newSummary.match) {
@@ -227,6 +246,9 @@ export function parseWorkMonth(filename: string, markdownContent: string): WorkM
 			}
 		} else if (node.type === 'list' && prevNodeSummary && currentDay && currentDay.summary) {
 			currentDay.summary.addList(node)
+		} else if (node.type === 'listItem' && !prevNodeSummary && currentTime) {
+			const listItem = extractTextFromNode(node)
+			currentTime.bulletPoints.push(listItem)
 		}
 		prevNodeSummary = thisNodeSummary
 	})
@@ -236,18 +258,6 @@ export function parseWorkMonth(filename: string, markdownContent: string): WorkM
 		currentDay.endLine = tree.position?.end.line ?? -1
 		workMonth.addDayEntry(currentDay)	
 	}
-
-	workMonth.invalidLines.clear()
-	workMonth.dayEntries.forEach(day => {
-		if (!day.summary) {
-			workMonth.invalidLines.set(day.startLine, 'no summary')
-		} else if (!day.summary.valid) {
-			workMonth.invalidLines.set(day.summary.startLine, day.summary.error ?? '?')
-		}
-	})
-	workMonth.timeEntryErrors.forEach(time => {
-		workMonth.invalidLines.set(time.startLine, time.errors.join('\n') ?? '?')
-	})
 
 	return workMonth
 }
