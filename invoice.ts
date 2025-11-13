@@ -56,6 +56,14 @@ export class Invoice {
     this.totalGst = this.totalDue / GST_RATE
 
 
+    const devlog: string[] = []
+    this.workMonth.dayEntries.forEach(dayEntry => {
+      const tasks = dayEntry.summary?.bulletPoints.join('; ')
+      const date =`${dayEntry.day}/${this.workMonth.month}/${this.workMonth.year}`
+      const line = `${date}: ${tasks} (${dayEntry.actualHours.toFixed(2)} h)`
+      devlog.push(line)
+    })
+
     this.content = templateContent
       .replace(/{{todays_date}}/g, this.invoiceDate)
 			.replace(Invoice.PREFIX_REGEX, this.invoiceNumber)
@@ -64,6 +72,6 @@ export class Invoice {
 			.replace(/{{dev_unit_gst}}/g, this.hourlyGst.toFixed(2))
 			.replace(/{{dev_total}}/g, this.totalDue.toFixed(2))
 			.replace(/{{gst_total}}/g, this.totalGst.toFixed(2))
-			.replace(/{{dev_log}}/g, 'tbd')
+			.replace(/{{dev_log}}/g, devlog.join('\n'))
   }
 }

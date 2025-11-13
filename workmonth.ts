@@ -71,6 +71,8 @@ export class WorkMonth {
 export class DayEntry {
 	heading = 'init'
 	match: RegExpMatchArray | null = null
+	day = 0
+	dayName = 'init'
 	statedHours = 0
 	actualHours = 0
 	errors: string[] = []
@@ -89,7 +91,14 @@ export class DayEntry {
 		this.match = this.heading.match(DayEntry.REGEX)
 		if (!this.match) {
 			this.errors.push('bad day format')
+			return
+		} 
+		this.day = parseInt(this.match.groups?.dayNumber ?? '')
+		if (isNaN(this.day)) {
+			this.errors.push('bad day number format')
 		}
+		this.dayName = this.match.groups?.dayName ?? ''		
+		
 	}
 
 	addTimeEntry(timeEntry: TimeEntry) {
