@@ -7,7 +7,7 @@ import { set, differenceInMinutes } from 'date-fns'
 export class LineErrorInfo {
 	tooltip: string | null = null
 	lineNum: number | null = null
-	insertText: string | null = null
+	insertLines: string[] = []
 }
 
 export class WorkMonth {
@@ -54,7 +54,7 @@ export class WorkMonth {
 					lines.push(` - ${point}`)
 				})
 			})
-			errorInfo.insertText = lines.join('\n')
+			errorInfo.insertLines = lines
 			this.invalidLines.push(errorInfo)
 		}
 		dayEntry.timeEntries.forEach(timeEntry => {

@@ -6,3 +6,18 @@ available in the app when your plugin is enabled.
 If your plugin does not need CSS, delete this file.
 
 */
+
+.line-error-icon::before {
+  content: '⚠️';
+}
+
+.line-error-icon {
+  cursor: pointer;
+  color: red;
+}
+
+.line-error-icon.flash {
+  color: orange;
+  transform: scale(1.3);
+  filter: drop-shadow(0, 0, 4px, gold);
+}

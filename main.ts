@@ -16,25 +16,45 @@ class InvalidTimeMarker extends GutterMarker {
 		this.plugin = plugin
 	}
 
+	handleClick() {
+		const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView)
+		if (!view) return
+		const editor = view.editor
+		if (!editor) return
+		if (this.info.lineNum == null) return
+		if (this.info.insertLines.length == 0) return
+		const totalLines = editor.lineCount()
+		const nextLineNum = Math.min(this.info.lineNum + 1, totalLines - 1)
+		const nextLine = editor.getLine(nextLineNum) ?? ''
+		const nextLineIsBlank = nextLine.trim() == ''
+		const afterLinesText = nextLineIsBlank ? '' : '\n'
+		editor.replaceRange(
+			`${this.info.insertLines.join('\n')}${afterLinesText}`, 
+			{line: this.info.lineNum, ch: 0}
+		)
+
+		const lastLine = this.info.insertLines[this.info.insertLines.length - 1]
+		const newCursor = {
+			line: this.info.lineNum + this.info.insertLines.length - 1,
+			ch: lastLine.length
+		}
+		editor.setCursor(newCursor)
+		editor.focus()
+		editor.scrollIntoView({from: newCursor, to: newCursor})
+
+		this.plugin.updateWorkMonth.runNow()
+	}
+
 	toDOM() {
 		const marker = document.createElement('div')
-		marker.innerHTML = '⚠️'
-		marker.style.cursor = 'pointer'
-		marker.style.color = 'red'
+		marker.classList.add('line-error-icon')
 		marker.title = this.info.tooltip ?? '?'
-		marker.addEventListener('click', () => {
-			const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView)
-			if (!view) return
-			if (!view.editor) return
-			if (this.info.lineNum == null) return
-			if (this.info.insertText == null) return
-			const line = view.editor.getLine(this.info.lineNum)
-			const lineEnd = line.length
-			view.editor.replaceRange(
-				`${this.info.insertText}`, 
-				{line: this.info.lineNum, ch: lineEnd}
-			)
-			this.plugin.updateWorkMonth.runNow()
+		marker.addEventListener('mousedown', event => {
+			event.preventDefault()
+			event.stopPropagation()
+			marker.classList.add('flash')
+			setTimeout(() => marker.classList.remove('flash'), 300)
+			setTimeout(() => this.handleClick(), 50)
 		})
 	
 		return marker
@@ -116,7 +136,6 @@ export default class MyPlugin extends Plugin {
 			cm.dispatch({effects: []})
 
 			console.log('workmonth updated', this.workMonth)
-			console.log('filecontent', {text: fileContent})
 	})
 
 	async onload() {
