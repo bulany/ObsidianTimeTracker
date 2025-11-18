@@ -135,7 +135,7 @@ export default class MyPlugin extends Plugin {
 			if (!cm) return
 			cm.dispatch({effects: []})
 
-			console.log('workmonth updated', this.workMonth)
+			//console.log('workmonth updated', this.workMonth)
 	})
 
 	async onload() {
@@ -149,7 +149,6 @@ export default class MyPlugin extends Plugin {
 
 		this.registerEvent(
 			this.app.workspace.on('editor-change', () => {
-				console.log('editor change')
 				this.updateWorkMonth.runLaterOnce()
 			})
 		)
