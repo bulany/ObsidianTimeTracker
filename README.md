@@ -1,4 +1,9 @@
-# Obsidian Sample Plugin
+# Time Tracker
+
+Obsidian plugin to track hours worked and generate invoices.
+This has probably been done much better by someone else but this is what works for me.
+
+# (Based on) Obsidian Sample Plugin
 
 This is a sample plugin for Obsidian (https://obsidian.md).
 
